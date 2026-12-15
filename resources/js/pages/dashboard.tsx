@@ -121,7 +121,7 @@ export default function Dashboard() {
                                     className="block h-20 w-20 shrink-0 overflow-hidden bg-stone"
                                 >
                                     <img
-                                        src={artwork.image}
+                                        src={artwork.image ?? undefined}
                                         alt={artwork.title}
                                         className="h-full w-full object-cover transition-transform duration-500 hover:scale-[1.03]"
                                     />

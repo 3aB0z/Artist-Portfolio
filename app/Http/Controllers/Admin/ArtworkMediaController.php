@@ -29,7 +29,9 @@ class ArtworkMediaController extends Controller
 
         $maxOrder = $artwork->media()->max('sort_order');
 
-        $isFirstImage = !$artwork->media()->exists();
+        // An artwork that already has a cover image keeps it as primary,
+        // even if it has no media rows yet.
+        $isFirstImage = ! $artwork->media()->exists() && ! $artwork->image;
 
         $media = $artwork->media()->create([
             'path' => $path,

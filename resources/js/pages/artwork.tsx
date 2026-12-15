@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import { ArrowLeft } from 'lucide-react';
+import { useState } from 'react';
 import type { Artwork } from '@/types/artwork';
 import { formatDate } from '@/utils/date';
 
@@ -7,7 +8,23 @@ interface ArtworkProps {
     artwork: Artwork;
 }
 
+// Cover image first, then the remaining media in their admin sort order.
+function getArtworkImages(artwork: Artwork): string[] {
+    const primary =
+        artwork.media.find((media) => media.is_primary)?.path ?? artwork.image;
+
+    const others = artwork.media
+        .map((media) => media.path)
+        .filter((path) => path !== primary);
+
+    return primary ? [primary, ...others] : others;
+}
+
 export default function Artwork({ artwork }: ArtworkProps) {
+    const images = getArtworkImages(artwork);
+    const [activeIndex, setActiveIndex] = useState(0);
+    const activeImage = images[activeIndex];
+
     return (
         <>
             <Head title={artwork.title} />
@@ -22,11 +39,46 @@ export default function Artwork({ artwork }: ArtworkProps) {
 
                 <div className="mt-12 grid gap-12 md:grid-cols-[3fr_2fr] md:gap-16">
                     <div>
-                        <img
-                            src={artwork.image}
-                            alt={artwork.title}
-                            className="h-auto w-full object-contain"
-                        />
+                        {activeImage ? (
+                            <img
+                                src={activeImage}
+                                alt={artwork.title}
+                                className="h-auto w-full object-contain"
+                            />
+                        ) : (
+                            <div className="flex aspect-[3/4] w-full items-center justify-center bg-stone text-xs tracking-widest text-muted uppercase">
+                                No image
+                            </div>
+                        )}
+
+                        {images.length > 1 && (
+                            <div className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-6">
+                                {images.map((path, index) => (
+                                    <button
+                                        key={path}
+                                        type="button"
+                                        onClick={() => setActiveIndex(index)}
+                                        aria-label={`Show image ${index + 1} of ${images.length}`}
+                                        aria-current={
+                                            index === activeIndex
+                                                ? 'true'
+                                                : undefined
+                                        }
+                                        className={`aspect-square overflow-hidden bg-stone transition-opacity duration-300 ${
+                                            index === activeIndex
+                                                ? 'outline outline-1 outline-offset-2 outline-terracotta'
+                                                : 'opacity-60 hover:opacity-100'
+                                        }`}
+                                    >
+                                        <img
+                                            src={path}
+                                            alt=""
+                                            className="h-full w-full object-cover"
+                                        />
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     <div>

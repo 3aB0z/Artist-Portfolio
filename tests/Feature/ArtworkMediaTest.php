@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class ArtworkMediaTest extends TestCase
@@ -171,5 +172,61 @@ class ArtworkMediaTest extends TestCase
         Storage::disk('public')->assertMissing(
             'artworks/secondary.jpg'
         );
+    }
+
+    public function test_first_upload_becomes_primary_when_artwork_has_no_cover(): void
+    {
+        Storage::fake('public');
+
+        $artwork = $this->artwork();
+        $artwork->update(['image' => null]);
+
+        $this->actingAs($this->admin());
+
+        $response = $this->post(
+            route('admin.artworks.media.store', $artwork),
+            [
+                'image' => UploadedFile::fake()->create(
+                    'cover.jpg',
+                    100,
+                    'image/jpeg'
+                ),
+            ]
+        );
+
+        $response
+            ->assertCreated()
+            ->assertJsonPath('media.is_primary', true);
+
+        $this->assertSame(
+            $response->json('media.path'),
+            $artwork->fresh()->image
+        );
+    }
+
+    public function test_public_artwork_page_includes_media_in_sort_order(): void
+    {
+        $artwork = $this->artwork();
+
+        $artwork->media()->create([
+            'path' => '/storage/artworks/second.jpg',
+            'sort_order' => 1,
+            'is_primary' => false,
+        ]);
+
+        $artwork->media()->create([
+            'path' => '/storage/artworks/primary.jpg',
+            'sort_order' => 0,
+            'is_primary' => true,
+        ]);
+
+        $this->get(route('artwork.show', $artwork->slug))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('artwork')
+                ->has('artwork.media', 2)
+                ->where('artwork.media.0.path', '/storage/artworks/primary.jpg')
+                ->where('artwork.media.1.path', '/storage/artworks/second.jpg')
+            );
     }
 }
