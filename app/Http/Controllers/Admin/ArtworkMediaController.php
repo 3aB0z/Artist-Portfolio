@@ -29,7 +29,9 @@ class ArtworkMediaController extends Controller
 
         $maxOrder = $artwork->media()->max('sort_order');
 
-        $isFirstImage = !$artwork->media()->exists();
+        // An artwork that already has a cover image keeps it as primary,
+        // even if it has no media rows yet.
+        $isFirstImage = ! $artwork->media()->exists() && ! $artwork->image;
 
         $media = $artwork->media()->create([
             'path' => $path,
@@ -130,9 +132,11 @@ class ArtworkMediaController extends Controller
 
         $currentOrder = $media->sort_order;
 
+        // reorder() drops the relation's default ascending sort, which would
+        // otherwise win over the descending sort needed for "up".
         $neighbor = $artwork->media()
             ->where('sort_order', $validated['direction'] === 'up' ? '<' : '>', $currentOrder)
-            ->orderBy(
+            ->reorder(
                 'sort_order',
                 $validated['direction'] === 'up' ? 'desc' : 'asc'
             )

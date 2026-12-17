@@ -10,8 +10,6 @@ interface Props {
 
 export default function Edit({ artwork, categories }: Props) {
     const form = useForm({
-        _method: 'put' as const,
-        slug: artwork.slug,
         title: artwork.title,
         category_id: artwork.category_id,
         description: artwork.description,
@@ -25,9 +23,7 @@ export default function Edit({ artwork, categories }: Props) {
     function handleSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
         event.preventDefault();
 
-        form.post(`/admin/artworks/${artwork.slug}`, {
-            forceFormData: true,
-        });
+        form.put(`/admin/artworks/${artwork.slug}`);
     }
 
     return (

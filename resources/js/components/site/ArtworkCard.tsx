@@ -4,7 +4,7 @@ interface ArtworkCardProps {
     slug: string;
     title: string;
     category: string;
-    image: string;
+    image: string | null;
     href?: string;
     aspect?: string;
 }

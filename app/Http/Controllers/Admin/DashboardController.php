@@ -30,7 +30,7 @@ class DashboardController extends Controller
             ],
             'recentArtworks' => Artwork::with('category')
                 ->orderByDesc('created_at')
-                ->limit(5)
+                ->limit(3)
                 ->get(),
         ]);
     }

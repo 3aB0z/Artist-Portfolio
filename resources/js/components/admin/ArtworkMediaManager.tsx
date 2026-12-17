@@ -1,6 +1,14 @@
 import { router } from '@inertiajs/react';
-import { ChevronDown, ChevronUp, Star, Trash2, Upload } from 'lucide-react';
+import {
+    ChevronDown,
+    ChevronUp,
+    GripVertical,
+    Star,
+    Trash2,
+    Upload,
+} from 'lucide-react';
 import { useRef, useState } from 'react';
+import { toast } from 'sonner';
 
 import type { ArtworkMedia } from '@/types/artwork-media';
 
@@ -14,7 +22,19 @@ export default function ArtworkMediaManager({ artworkSlug, media }: Props) {
     const [uploading, setUploading] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
 
-    const sortedMedia = [...media].sort((a, b) => a.sort_order - b.sort_order);
+    const [draggedId, setDraggedId] = useState<number | null>(null);
+    const [dropTargetId, setDropTargetId] = useState<number | null>(null);
+    const [reordering, setReordering] = useState(false);
+    // Optimistic order (media ids) shown while a drag reorder is being saved.
+    const [pendingOrder, setPendingOrder] = useState<number[] | null>(null);
+
+    const serverOrder = [...media].sort((a, b) => a.sort_order - b.sort_order);
+
+    const sortedMedia = pendingOrder
+        ? pendingOrder
+              .map((id) => serverOrder.find((item) => item.id === id))
+              .filter((item): item is ArtworkMedia => item !== undefined)
+        : serverOrder;
 
     const uploadImages = async (files: File[]) => {
         const imageFiles = files.filter((file) =>
@@ -121,28 +141,28 @@ export default function ArtworkMediaManager({ artworkSlug, media }: Props) {
         });
     };
 
+    const requestReorder = (item: ArtworkMedia, direction: 'up' | 'down') =>
+        fetch(`/admin/artworks/${artworkSlug}/media/${item.id}/reorder`, {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN':
+                    document
+                        .querySelector('meta[name="csrf-token"]')
+                        ?.getAttribute('content') ?? '',
+                Accept: 'application/json',
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+                direction,
+            }),
+        });
+
     const reorderMedia = async (
         item: ArtworkMedia,
         direction: 'up' | 'down',
     ) => {
-        const response = await fetch(
-            `/admin/artworks/${artworkSlug}/media/${item.id}/reorder`,
-            {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN':
-                        document
-                            .querySelector('meta[name="csrf-token"]')
-                            ?.getAttribute('content') ?? '',
-                    Accept: 'application/json',
-                },
-                credentials: 'same-origin',
-                body: JSON.stringify({
-                    direction,
-                }),
-            },
-        );
+        const response = await requestReorder(item, direction);
 
         if (!response.ok) {
             return;
@@ -152,6 +172,61 @@ export default function ArtworkMediaManager({ artworkSlug, media }: Props) {
             only: ['artwork'],
         });
     };
+
+    /**
+     * Moves an image to a new position using the existing neighbour-swap
+     * endpoint: a move of N places is N sequential up/down requests for the
+     * dragged image. Not atomic — on failure the reload shows the real order.
+     */
+    const moveMedia = async (item: ArtworkMedia, targetIndex: number) => {
+        const fromIndex = serverOrder.findIndex(
+            (candidate) => candidate.id === item.id,
+        );
+
+        if (fromIndex === -1 || fromIndex === targetIndex || reordering) {
+            return;
+        }
+
+        const direction = targetIndex < fromIndex ? 'up' : 'down';
+        const steps = Math.abs(targetIndex - fromIndex);
+
+        const optimistic = serverOrder.map((candidate) => candidate.id);
+        optimistic.splice(fromIndex, 1);
+        optimistic.splice(targetIndex, 0, item.id);
+
+        setPendingOrder(optimistic);
+        setReordering(true);
+
+        let failed = false;
+
+        try {
+            for (let step = 0; step < steps; step++) {
+                const response = await requestReorder(item, direction);
+
+                if (!response.ok) {
+                    failed = true;
+                    break;
+                }
+            }
+        } catch {
+            failed = true;
+        }
+
+        if (failed) {
+            toast.error('Could not save the new image order.');
+        }
+
+        router.reload({
+            only: ['artwork'],
+            onFinish: () => {
+                setPendingOrder(null);
+                setReordering(false);
+            },
+        });
+    };
+
+    const isMediaDrag = (event: React.DragEvent) =>
+        draggedId !== null && !event.dataTransfer.types.includes('Files');
 
     return (
         <section className="space-y-10">
@@ -170,6 +245,10 @@ export default function ArtworkMediaManager({ artworkSlug, media }: Props) {
             <div className="space-y-6">
                 <div
                     onDragOver={(event) => {
+                        if (!event.dataTransfer.types.includes('Files')) {
+                            return;
+                        }
+
                         event.preventDefault();
                         setIsDragging(true);
                     }}
@@ -215,23 +294,86 @@ export default function ArtworkMediaManager({ artworkSlug, media }: Props) {
 
                 {sortedMedia.length > 0 && (
                     <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                        {sortedMedia.map((item) => (
+                        {sortedMedia.map((item, index) => (
                             <div
                                 key={item.id}
-                                className="overflow-hidden border border-stone bg-white"
+                                draggable={!reordering}
+                                onDragStart={(event) => {
+                                    event.dataTransfer.effectAllowed = 'move';
+                                    event.dataTransfer.setData(
+                                        'text/plain',
+                                        String(item.id),
+                                    );
+                                    setDraggedId(item.id);
+                                }}
+                                onDragEnd={() => {
+                                    setDraggedId(null);
+                                    setDropTargetId(null);
+                                }}
+                                onDragOver={(event) => {
+                                    if (!isMediaDrag(event)) {
+                                        return;
+                                    }
+
+                                    event.preventDefault();
+                                    event.dataTransfer.dropEffect = 'move';
+                                    setDropTargetId(item.id);
+                                }}
+                                onDragLeave={() =>
+                                    setDropTargetId((current) =>
+                                        current === item.id ? null : current,
+                                    )
+                                }
+                                onDrop={(event) => {
+                                    if (!isMediaDrag(event)) {
+                                        return;
+                                    }
+
+                                    event.preventDefault();
+
+                                    const dragged = serverOrder.find(
+                                        (candidate) =>
+                                            candidate.id === draggedId,
+                                    );
+
+                                    setDraggedId(null);
+                                    setDropTargetId(null);
+
+                                    if (dragged) {
+                                        void moveMedia(dragged, index);
+                                    }
+                                }}
+                                className={`overflow-hidden border bg-white transition-opacity ${
+                                    dropTargetId === item.id &&
+                                    draggedId !== item.id
+                                        ? 'border-terracotta'
+                                        : 'border-stone'
+                                } ${draggedId === item.id ? 'opacity-40' : ''} ${
+                                    reordering ? 'cursor-wait' : 'cursor-grab'
+                                }`}
                             >
-                                <div className="aspect-square bg-stone">
+                                <div className="relative aspect-square bg-stone">
                                     <img
                                         src={item.path}
                                         alt=""
+                                        draggable={false}
                                         className="h-full w-full object-cover"
                                     />
+                                    <span
+                                        className="absolute top-2 left-2 bg-white/90 p-1 text-muted-foreground"
+                                        title="Drag to reorder"
+                                    >
+                                        <GripVertical size={14} />
+                                    </span>
                                 </div>
                                 <div className="flex border-t border-stone">
                                     <button
                                         type="button"
                                         onClick={() => reorderMedia(item, 'up')}
-                                        disabled={item === sortedMedia[0]}
+                                        disabled={
+                                            reordering ||
+                                            item === sortedMedia[0]
+                                        }
                                         className="flex-1 border-r border-stone p-3 text-muted-foreground transition-colors hover:bg-[#f5f1ec] hover:text-ink disabled:cursor-not-allowed disabled:bg-accent disabled:opacity-30"
                                         title="Move up"
                                     >
@@ -246,8 +388,11 @@ export default function ArtworkMediaManager({ artworkSlug, media }: Props) {
                                             reorderMedia(item, 'down')
                                         }
                                         disabled={
+                                            reordering ||
                                             item ===
-                                            sortedMedia[sortedMedia.length - 1]
+                                                sortedMedia[
+                                                    sortedMedia.length - 1
+                                                ]
                                         }
                                         className="flex-1 p-3 text-muted-foreground transition-colors hover:bg-[#f5f1ec] hover:text-ink disabled:cursor-not-allowed disabled:bg-accent disabled:opacity-30"
                                         title="Move down"
