@@ -1,5 +1,9 @@
-import { useForm } from '@inertiajs/react';
-import { useState } from 'react';
+import { router, useForm } from '@inertiajs/react';
+import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import InputError from '@/components/input-error';
+import type { AdminArtwork } from '@/types/artwork';
 import type { Category } from '@/types/category';
 
 interface Props {
@@ -7,8 +11,91 @@ interface Props {
 }
 
 interface SelectedImage {
+    id: string;
     file: File;
     preview: string;
+}
+
+function csrfToken(): string {
+    return (
+        document
+            .querySelector('meta[name="csrf-token"]')
+            ?.getAttribute('content') ?? ''
+    );
+}
+
+async function uploadErrorMessage(response: Response): Promise<string> {
+    try {
+        const body = await response.json();
+
+        return body?.errors?.image?.[0] ?? body?.message ?? response.statusText;
+    } catch {
+        return response.statusText || `HTTP ${response.status}`;
+    }
+}
+
+/**
+ * Uploads images one at a time through the existing media endpoint so the
+ * server assigns sort order in selection order (and makes the first one
+ * primary). Runs after Inertia has already navigated to the edit page, so
+ * progress and failures are reported through the global toaster.
+ */
+async function uploadSelectedImages(slug: string, files: File[]) {
+    const toastId = toast.loading(
+        `Uploading ${files.length} image${files.length === 1 ? '' : 's'}...`,
+    );
+    const failures: string[] = [];
+
+    for (const file of files) {
+        try {
+            const formData = new FormData();
+
+            formData.append('image', file);
+
+            const response = await fetch(
+                `/admin/artworks/${encodeURIComponent(slug)}/media`,
+                {
+                    method: 'POST',
+                    body: formData,
+                    headers: {
+                        'X-CSRF-TOKEN': csrfToken(),
+                        Accept: 'application/json',
+                    },
+                    credentials: 'same-origin',
+                },
+            );
+
+            if (!response.ok) {
+                failures.push(
+                    `${file.name}: ${await uploadErrorMessage(response)}`,
+                );
+            }
+        } catch {
+            failures.push(`${file.name}: network error`);
+        }
+    }
+
+    if (failures.length) {
+        toast.error(
+            `${failures.length} of ${files.length} image${files.length === 1 ? '' : 's'} failed to upload`,
+            {
+                id: toastId,
+                description: failures.join('\n'),
+                duration: Infinity,
+                closeButton: true,
+            },
+        );
+    } else {
+        toast.success('Artwork created with images.', { id: toastId });
+    }
+
+    // Refresh the media manager only if the user is still on this artwork.
+    if (
+        window.location.pathname ===
+        `/admin/artworks/${encodeURIComponent(slug)}/edit`
+    ) {
+        router.reload({ only: ['artwork'] });
+    }
 }
 
 export default function Create({ categories }: Props) {
@@ -26,19 +113,44 @@ export default function Create({ categories }: Props) {
 
     const [selectedImages, setSelectedImages] = useState<SelectedImage[]>([]);
     const [isDragging, setIsDragging] = useState(false);
-    const [uploadingImages, setUploadingImages] = useState(false);
+
+    // A ref blocks a second submit synchronously, before `form.processing`
+    // has re-rendered; it stays set once the artwork has been created.
+    const submittingRef = useRef(false);
+    const [submitting, setSubmitting] = useState(false);
+
+    const nextImageId = useRef(0);
+
+    // Mirror of the current previews so the unmount cleanup can revoke them.
+    const previewsRef = useRef<string[]>([]);
+
+    useEffect(() => {
+        previewsRef.current = selectedImages.map((image) => image.preview);
+    }, [selectedImages]);
+
+    useEffect(() => {
+        return () => {
+            previewsRef.current.forEach((url) => URL.revokeObjectURL(url));
+        };
+    }, []);
 
     function addImages(files: File[]) {
-        const imageFiles = files.filter((file) =>
-            file.type.startsWith('image/'),
-        );
+        if (submittingRef.current) {
+            return;
+        }
 
-        const newImages = imageFiles.map((file) => ({
-            file,
-            preview: URL.createObjectURL(file),
-        }));
+        // Convenience filter only; the media endpoint validates each file.
+        const newImages = files
+            .filter((file) => file.type.startsWith('image/'))
+            .map((file) => ({
+                id: `image-${++nextImageId.current}`,
+                file,
+                preview: URL.createObjectURL(file),
+            }));
 
-        setSelectedImages((current) => [...current, ...newImages]);
+        if (newImages.length) {
+            setSelectedImages((current) => [...current, ...newImages]);
+        }
     }
 
     function handleImageChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -46,72 +158,54 @@ export default function Create({ categories }: Props) {
         event.target.value = '';
     }
 
-    function removeSelectedImage(index: number) {
-        setSelectedImages((current) => {
-            const image = current[index];
+    function removeSelectedImage(id: string) {
+        const image = selectedImages.find((item) => item.id === id);
 
-            if (image) {
-                URL.revokeObjectURL(image.preview);
-            }
+        if (image) {
+            URL.revokeObjectURL(image.preview);
+        }
 
-            return current.filter((_, imageIndex) => imageIndex !== index);
-        });
+        setSelectedImages((current) =>
+            current.filter((item) => item.id !== id),
+        );
     }
 
-    async function uploadImages(slug: string) {
-        if (!selectedImages.length) {
+    function handleSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
+        event.preventDefault();
+
+        if (submittingRef.current) {
             return;
         }
 
-        setUploadingImages(true);
+        submittingRef.current = true;
+        setSubmitting(true);
 
-        try {
-            for (const selectedImage of selectedImages) {
-                const formData = new FormData();
-
-                formData.append('image', selectedImage.file);
-
-                const response = await fetch(`/admin/artworks/${slug}/media`, {
-                    method: 'POST',
-                    body: formData,
-                    headers: {
-                        'X-CSRF-TOKEN':
-                            document
-                                .querySelector('meta[name="csrf-token"]')
-                                ?.getAttribute('content') ?? '',
-                        Accept: 'application/json',
-                    },
-                });
-
-                if (!response.ok) {
-                    throw new Error('Failed to upload artwork image.');
-                }
-            }
-        } finally {
-            setUploadingImages(false);
-        }
-    }
-
-    async function handleSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
-        event.preventDefault();
+        const files = selectedImages.map((image) => image.file);
 
         form.post('/admin/artworks', {
-            onSuccess: async () => {
-                try {
-                    await uploadImages(form.data.slug);
+            onSuccess: (page) => {
+                // The server redirects to the new artwork's edit page; use the
+                // slug it stored rather than the (possibly untrimmed) input.
+                const artwork = page.props.artwork as AdminArtwork | undefined;
 
-                    selectedImages.forEach((image) =>
-                        URL.revokeObjectURL(image.preview),
-                    );
-
-                    setSelectedImages([]);
-                } catch {
-                    // The artwork was created successfully.
-                    // Image upload errors remain visible through the failed request.
+                if (!artwork?.slug || !files.length) {
+                    return;
                 }
+
+                void uploadSelectedImages(artwork.slug, files);
+            },
+            onError: () => {
+                submittingRef.current = false;
+                setSubmitting(false);
+            },
+            onCancel: () => {
+                submittingRef.current = false;
+                setSubmitting(false);
             },
         });
     }
+
+    const busy = submitting || form.processing;
 
     return (
         <main className="mx-auto w-full max-w-300 px-6 py-12 md:px-8 md:py-16">
@@ -145,6 +239,11 @@ export default function Create({ categories }: Props) {
                                 }
                                 className="mt-3 h-12 w-full border border-stone bg-white px-4 text-sm transition-colors outline-none focus:border-terracotta"
                             />
+
+                            <InputError
+                                message={form.errors.title}
+                                className="mt-2"
+                            />
                         </div>
 
                         <div>
@@ -159,6 +258,11 @@ export default function Create({ categories }: Props) {
                                     form.setData('slug', e.target.value)
                                 }
                                 className="mt-3 h-12 w-full border border-stone bg-white px-4 text-sm transition-colors outline-none focus:border-terracotta"
+                            />
+
+                            <InputError
+                                message={form.errors.slug}
+                                className="mt-2"
                             />
                         </div>
                     </div>
@@ -184,6 +288,11 @@ export default function Create({ categories }: Props) {
                                 </option>
                             ))}
                         </select>
+
+                        <InputError
+                            message={form.errors.category_id}
+                            className="mt-2"
+                        />
                     </div>
 
                     <div className="border-b border-stone py-8">
@@ -191,10 +300,18 @@ export default function Create({ categories }: Props) {
                             Images
                         </label>
 
+                        <p className="mt-2 text-xs text-muted-foreground">
+                            Uploaded after the artwork is created, in the order
+                            shown. The first image becomes the primary image.
+                        </p>
+
                         <div
                             onDragOver={(event) => {
                                 event.preventDefault();
-                                setIsDragging(true);
+
+                                if (!busy) {
+                                    setIsDragging(true);
+                                }
                             }}
                             onDragLeave={() => setIsDragging(false)}
                             onDrop={(event) => {
@@ -214,12 +331,19 @@ export default function Create({ categories }: Props) {
 
                             <p className="mt-2 text-xs text-muted">or</p>
 
-                            <label className="mt-4 inline-flex h-11 cursor-pointer items-center bg-ink px-5 font-sans text-[12px] tracking-widest text-white uppercase transition-colors hover:bg-charcoal">
+                            <label
+                                className={`mt-4 inline-flex h-11 items-center bg-ink px-5 font-sans text-[12px] tracking-widest text-white uppercase transition-colors hover:bg-charcoal ${
+                                    busy
+                                        ? 'cursor-not-allowed opacity-50'
+                                        : 'cursor-pointer'
+                                }`}
+                            >
                                 Choose Images
                                 <input
                                     type="file"
                                     accept="image/*"
                                     multiple
+                                    disabled={busy}
                                     onChange={handleImageChange}
                                     className="hidden"
                                 />
@@ -230,7 +354,7 @@ export default function Create({ categories }: Props) {
                             <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-3">
                                 {selectedImages.map((image, index) => (
                                     <div
-                                        key={`${image.file.name}-${index}`}
+                                        key={image.id}
                                         className="relative bg-stone p-2"
                                     >
                                         <img
@@ -239,13 +363,22 @@ export default function Create({ categories }: Props) {
                                             className="aspect-square w-full object-cover"
                                         />
 
+                                        {index === 0 && (
+                                            <span className="absolute bottom-3 left-3 bg-white px-2 py-1 font-sans text-[10px] tracking-widest uppercase">
+                                                Primary
+                                            </span>
+                                        )}
+
                                         <button
                                             type="button"
                                             onClick={() =>
-                                                removeSelectedImage(index)
+                                                removeSelectedImage(image.id)
                                             }
-                                            className="absolute top-3 right-3 bg-ink px-3 py-2 font-sans text-[11px] tracking-widest text-white uppercase transition-colors hover:bg-charcoal"
+                                            disabled={busy}
+                                            className="absolute top-3 right-3 inline-flex items-center gap-1 bg-ink px-3 py-2 font-sans text-[11px] tracking-widest text-white uppercase transition-colors hover:bg-charcoal disabled:cursor-not-allowed disabled:opacity-50"
+                                            title={`Remove ${image.file.name}`}
                                         >
+                                            <X size={12} />
                                             Remove
                                         </button>
                                     </div>
@@ -267,6 +400,11 @@ export default function Create({ categories }: Props) {
                             rows={6}
                             className="mt-3 w-full border border-stone bg-white px-4 py-3 text-sm leading-7 transition-colors outline-none focus:border-terracotta"
                         />
+
+                        <InputError
+                            message={form.errors.description}
+                            className="mt-2"
+                        />
                     </div>
 
                     <div className="grid gap-8 border-b border-stone py-8 md:grid-cols-2">
@@ -282,6 +420,11 @@ export default function Create({ categories }: Props) {
                                     form.setData('artwork_date', e.target.value)
                                 }
                                 className="mt-3 h-12 w-full border border-stone bg-white px-4 text-sm outline-none focus:border-terracotta"
+                            />
+
+                            <InputError
+                                message={form.errors.artwork_date}
+                                className="mt-2"
                             />
                         </div>
 
@@ -299,6 +442,11 @@ export default function Create({ categories }: Props) {
                                 placeholder="e.g. 5 days"
                                 className="mt-3 h-12 w-full border border-stone bg-white px-4 text-sm outline-none placeholder:text-muted-foreground focus:border-terracotta"
                             />
+
+                            <InputError
+                                message={form.errors.duration}
+                                className="mt-2"
+                            />
                         </div>
 
                         <div>
@@ -314,6 +462,11 @@ export default function Create({ categories }: Props) {
                                 }
                                 className="mt-3 h-12 w-full border border-stone bg-white px-4 text-sm outline-none focus:border-terracotta"
                             />
+
+                            <InputError
+                                message={form.errors.started_at}
+                                className="mt-2"
+                            />
                         </div>
 
                         <div>
@@ -328,6 +481,11 @@ export default function Create({ categories }: Props) {
                                     form.setData('completed_at', e.target.value)
                                 }
                                 className="mt-3 h-12 w-full border border-stone bg-white px-4 text-sm outline-none focus:border-terracotta"
+                            />
+
+                            <InputError
+                                message={form.errors.completed_at}
+                                className="mt-2"
                             />
                         </div>
                     </div>
@@ -348,6 +506,11 @@ export default function Create({ categories }: Props) {
                                 }
                                 className="mt-3 h-12 w-full border border-stone bg-white px-4 text-sm outline-none focus:border-terracotta"
                             />
+
+                            <InputError
+                                message={form.errors.price}
+                                className="mt-2"
+                            />
                         </div>
                     </div>
                 </div>
@@ -355,14 +518,10 @@ export default function Create({ categories }: Props) {
                 <div className="mt-8 flex items-center gap-6">
                     <button
                         type="submit"
-                        disabled={form.processing || uploadingImages}
+                        disabled={busy}
                         className="inline-flex h-12 items-center bg-terracotta px-7 font-sans text-[13px] tracking-widest text-white uppercase transition-colors hover:bg-terracotta-hover disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        {form.processing
-                            ? 'Creating...'
-                            : uploadingImages
-                              ? 'Uploading Images...'
-                              : 'Create Artwork'}
+                        {busy ? 'Creating...' : 'Create Artwork'}
                     </button>
 
                     <a

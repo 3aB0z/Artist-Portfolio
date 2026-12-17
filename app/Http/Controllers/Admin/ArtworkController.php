@@ -89,9 +89,13 @@ class ArtworkController extends Controller
     {
         Gate::authorize('create', Artwork::class);
 
-        Artwork::create($request->validated());
+        $artwork = Artwork::create($request->validated());
 
-        return redirect()->route('admin.artworks.index');
+        // Land on the edit page so the client receives the stored slug
+        // (authoritative after input trimming) and can attach images there.
+        return redirect()->route('admin.artworks.edit', [
+            'artwork' => $artwork->slug,
+        ]);
     }
 
     public function edit(Artwork $artwork): Response

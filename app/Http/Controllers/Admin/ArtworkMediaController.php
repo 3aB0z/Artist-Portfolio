@@ -132,9 +132,11 @@ class ArtworkMediaController extends Controller
 
         $currentOrder = $media->sort_order;
 
+        // reorder() drops the relation's default ascending sort, which would
+        // otherwise win over the descending sort needed for "up".
         $neighbor = $artwork->media()
             ->where('sort_order', $validated['direction'] === 'up' ? '<' : '>', $currentOrder)
-            ->orderBy(
+            ->reorder(
                 'sort_order',
                 $validated['direction'] === 'up' ? 'desc' : 'asc'
             )

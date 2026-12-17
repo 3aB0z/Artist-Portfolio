@@ -229,4 +229,86 @@ class ArtworkMediaTest extends TestCase
                 ->where('artwork.media.1.path', '/storage/artworks/second.jpg')
             );
     }
+
+    /**
+     * @return list<string> media paths in sort order
+     */
+    private function mediaOrder(Artwork $artwork): array
+    {
+        return $artwork->media()->pluck('path')->all();
+    }
+
+    private function artworkWithFourImages(): Artwork
+    {
+        $artwork = $this->artwork();
+
+        foreach (['a', 'b', 'c', 'd'] as $index => $name) {
+            $artwork->media()->create([
+                'path' => "/storage/artworks/{$name}.jpg",
+                'sort_order' => $index,
+                'is_primary' => $index === 0,
+            ]);
+        }
+
+        return $artwork;
+    }
+
+    public function test_reorder_up_swaps_with_the_adjacent_image(): void
+    {
+        $artwork = $this->artworkWithFourImages();
+        $last = $artwork->media()->where('path', '/storage/artworks/d.jpg')->firstOrFail();
+
+        $this->actingAs($this->admin())
+            ->putJson(route('admin.artworks.media.reorder', [$artwork->slug, $last->id]), [
+                'direction' => 'up',
+            ])
+            ->assertOk();
+
+        $this->assertSame([
+            '/storage/artworks/a.jpg',
+            '/storage/artworks/b.jpg',
+            '/storage/artworks/d.jpg',
+            '/storage/artworks/c.jpg',
+        ], $this->mediaOrder($artwork));
+    }
+
+    public function test_reorder_down_swaps_with_the_adjacent_image(): void
+    {
+        $artwork = $this->artworkWithFourImages();
+        $first = $artwork->media()->where('path', '/storage/artworks/a.jpg')->firstOrFail();
+
+        $this->actingAs($this->admin())
+            ->putJson(route('admin.artworks.media.reorder', [$artwork->slug, $first->id]), [
+                'direction' => 'down',
+            ])
+            ->assertOk();
+
+        $this->assertSame([
+            '/storage/artworks/b.jpg',
+            '/storage/artworks/a.jpg',
+            '/storage/artworks/c.jpg',
+            '/storage/artworks/d.jpg',
+        ], $this->mediaOrder($artwork));
+    }
+
+    public function test_repeated_reorder_moves_an_image_several_places(): void
+    {
+        $artwork = $this->artworkWithFourImages();
+        $last = $artwork->media()->where('path', '/storage/artworks/d.jpg')->firstOrFail();
+
+        $this->actingAs($this->admin());
+
+        foreach (range(1, 3) as $step) {
+            $this->putJson(route('admin.artworks.media.reorder', [$artwork->slug, $last->id]), [
+                'direction' => 'up',
+            ])->assertOk();
+        }
+
+        $this->assertSame([
+            '/storage/artworks/d.jpg',
+            '/storage/artworks/a.jpg',
+            '/storage/artworks/b.jpg',
+            '/storage/artworks/c.jpg',
+        ], $this->mediaOrder($artwork));
+    }
 }

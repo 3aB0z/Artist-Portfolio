@@ -41,11 +41,6 @@ class ArtworkCrudTest extends TestCase
             'slug' => 'test-artwork',
             'title' => 'Test Artwork',
             'category_id' => $category->id,
-            'image' => UploadedFile::fake()->create(
-                'artwork.jpg',
-                100,
-                'image/jpeg'
-            ),
             'description' => 'Test description',
             'artwork_date' => '2026-09-01',
             'started_at' => '2026-08-01',
@@ -54,13 +49,36 @@ class ArtworkCrudTest extends TestCase
             'price' => 500,
         ]);
 
-        $response->assertRedirect(route('admin.artworks.index'));
+        $response->assertRedirect(route('admin.artworks.edit', [
+            'artwork' => 'test-artwork',
+        ]));
 
         $this->assertDatabaseHas('artworks', [
             'slug' => 'test-artwork',
             'title' => 'Test Artwork',
             'category_id' => $category->id,
         ]);
+    }
+
+    public function test_artwork_creation_redirects_using_the_stored_slug(): void
+    {
+        $this->actingAs($this->admin());
+
+        $category = $this->category();
+
+        $response = $this->post(route('admin.artworks.store'), [
+            'slug' => '  padded-slug  ',
+            'title' => 'Padded',
+            'category_id' => $category->id,
+            'description' => 'Test description',
+            'artwork_date' => '2026-09-01',
+        ]);
+
+        $this->assertDatabaseHas('artworks', ['slug' => 'padded-slug']);
+
+        $response->assertRedirect(route('admin.artworks.edit', [
+            'artwork' => 'padded-slug',
+        ]));
     }
 
     public function test_artwork_creation_requires_a_valid_category(): void

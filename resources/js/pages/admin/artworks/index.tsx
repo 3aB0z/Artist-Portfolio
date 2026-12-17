@@ -70,6 +70,9 @@ export default function Index({ categories }: Props) {
         setLoading(true);
         setPage(1);
         setSubmittedSearch(search);
+        // Re-submitting the same term on page 1 changes no other dependency,
+        // so bump the reload key to guarantee a fetch (and clear `loading`).
+        setReloadKey((key) => key + 1);
     }
 
     function handleCategoryChange(value: string) {
