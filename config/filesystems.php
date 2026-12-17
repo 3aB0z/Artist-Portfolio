@@ -28,6 +28,19 @@ return [
     |
     */
 
+    /*
+    |--------------------------------------------------------------------------
+    | Artwork Media Disk
+    |--------------------------------------------------------------------------
+    |
+    | Disk used for uploaded artwork images. "public" locally; an
+    | S3-compatible disk (e.g. Supabase Storage) where the server has no
+    | persistent filesystem.
+    |
+    */
+
+    'media_disk' => env('MEDIA_DISK', 'public'),
+
     'disks' => [
 
         'local' => [

@@ -7,10 +7,10 @@ use App\Http\Requests\UpdateArtworkRequest;
 use App\Http\Controllers\Controller;
 use App\Models\Artwork;
 use App\Models\Category;
+use App\Support\MediaStorage;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -126,11 +126,7 @@ class ArtworkController extends Controller
         Gate::authorize('delete', $artwork);
 
         foreach ($artwork->media as $media) {
-            if (str_starts_with($media->path, '/storage/')) {
-                Storage::disk('public')->delete(
-                    str_replace('/storage/', '', $media->path)
-                );
-            }
+            MediaStorage::delete($media->path);
         }
 
         $artwork->delete();

@@ -5,10 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Artwork;
 use App\Models\ArtworkMedia;
+use App\Support\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Storage;
 
 class ArtworkMediaController extends Controller
     {
@@ -22,10 +22,7 @@ class ArtworkMediaController extends Controller
             'image' => ['required', 'image', 'max:10240'],
         ]);
 
-        $path = '/storage/' . $request->file('image')->store(
-            'artworks',
-            'public'
-        );
+        $path = MediaStorage::store($request->file('image'));
 
         $maxOrder = $artwork->media()->max('sort_order');
 
@@ -101,11 +98,7 @@ class ArtworkMediaController extends Controller
             ], 422);
         }
 
-        if (str_starts_with($media->path, '/storage/')) {
-            Storage::disk('public')->delete(
-                str_replace('/storage/', '', $media->path)
-            );
-        }
+        MediaStorage::delete($media->path);
 
         $media->delete();
 
